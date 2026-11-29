@@ -271,6 +271,51 @@ enum Snapshot {
         }
     }
 
+    /// `Resonance --gallery <dir> [drive]`: one still per Haze recipe (palette + composition +
+    /// print texture), for checking new looks against the reference images.
+    @MainActor
+    static func gallery(outDir: String, driving: Bool, big: Bool = false) {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        // name, palette, compose (stretch, flow, cells, contour), print (dots, spray, -, dot size), halftone
+        let recipes: [(String, Int, SIMD4<Float>, SIMD4<Float>, Float)] = [
+            ("p08_flow_spray", 8, [0, 1, 0, 0], [0, 1, 0, 0], 0),
+            ("p09_dots", 9, [0, 0, 0, 0], [1, 0, 0, 0.5], 0),
+            ("p11_dots", 11, [0, 0, 0, 0], [0.9, 0, 0, 0.2], 0),
+            ("p12_dots_spray", 12, [0.6, 0, 0, 0], [0.9, 0.7, 0, 0], 0),
+            ("p00_cells", 0, [0, 0, 1, 0], [0, 0.3, 0, 0], 0),
+            ("p15_flow_contour", 15, [0, 1, 0, 1], [0, 0, 0, 0], 0),
+            ("p10_stretch", 10, [1, 0, 0, 0], [0, 0, 0, 0], 0),
+            ("p17_stretch", 17, [0.8, 0, 0, 0], [0, 0, 0, 0], 0),
+            ("p21_blobs", 21, [0, 0, 0, 0], [0, 0.4, 0, 0], 0),
+            ("p20_stretch", 20, [0.7, 0, 0, 0], [0, 0, 0, 0], 0),
+            ("p23_spray", 23, [0.5, 0, 0, 0], [0, 1, 0, 0], 0),
+            ("p24_stretch_spray", 24, [1, 0, 0, 0], [0, 0.8, 0, 0], 0),
+            ("p19_cells", 19, [0, 0, 1, 0], [0, 0, 0, 0], 0.6),
+            ("p18_stretch", 18, [0.9, 0, 0, 0], [0, 0, 0, 0], 0.5),
+            ("p14_flow", 14, [0, 1, 0, 0], [0, 0.5, 0, 0], 0),
+            ("p16_cells_contour", 16, [0, 0, 1, 0.8], [0, 0, 0, 0], 0),
+        ]
+        let (w, h) = big ? (1920, 1200) : (640, 400)
+        for (name, palette, compose, prnt, halftone) in recipes {
+            guard let r = try? Renderer(device: device, outputFormat: .bgra8Unorm_srgb, analyzer: nil, model: nil) else { return }
+            r.renderScale = 1
+            r.forcedWeights = [0, 1]
+            r.evolver.prepareRecipe(palette: palette, seed: Float(palette) * 1.37 + 0.6, compose: compose,
+                                    print: prnt, halftone: halftone)
+            var pixels: [UInt8]?
+            for fi in 0..<180 {
+                r.advance(dt: 1 / 60, features: synthetic(t: Float(fi) / 60, techno: driving))
+                if fi == 179 { pixels = r.renderOffscreen(width: w, height: h) }
+                else if fi % 3 == 0 { r.renderOffscreen(width: w, height: h, readBack: false) }
+            }
+            guard let pixels else { continue }
+            let path = (outDir as NSString).appendingPathComponent(name + ".png")
+            writePNG(pixels, w, h, path)
+            print("wrote \(path)")
+        }
+    }
+
     /// Superellipse — close to Apple's continuous-corner icon shape.
     static func squircle(_ r: CGRect, n: CGFloat = 5) -> CGPath {
         let path = CGMutablePath()

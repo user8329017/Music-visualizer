@@ -20,6 +20,11 @@ enum Entry {
             Snapshot.icons(outDir: dir, only: picks)
             return
         }
+        if let i = args.firstIndex(of: "--gallery") {
+            let dir = i + 1 < args.count ? args[i + 1] : "gallery"
+            Snapshot.gallery(outDir: dir, driving: args.contains("drive"), big: args.contains("big"))
+            return
+        }
         if args.contains("--bench") {
             Snapshot.bench()
             return

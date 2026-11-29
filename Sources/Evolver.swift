@@ -20,6 +20,11 @@ final class Evolver {
     private var hazeT = SIMD4<Float>(6, 0.15, 0.4, 0.3)
     private var haze2T = SIMD4<Float>(0, 0, 0, 0)
     private var haze3T = SIMD4<Float>(0, 0.3, 0.6, 1)
+    // (stretch, flow, cells, contour), (ink dots, spray, -, dot size)
+    var haze4 = SIMD4<Float>(repeating: 0)
+    var haze5 = SIMD4<Float>(repeating: 0)
+    private var haze4T = SIMD4<Float>(repeating: 0)
+    private var haze5T = SIMD4<Float>(repeating: 0)
 
     /// Linear RGB. 0–3: Rothko ground/top/middle/bottom. 4–7: Haze ink ramp
     /// (ground, halo, core, accent).
@@ -63,6 +68,8 @@ final class Evolver {
         haze += (hazeT - haze) * kHaze
         haze2 += (haze2T - haze2) * kHaze
         haze3 += (haze3T - haze3) * kHaze
+        haze4 += (haze4T - haze4) * kHaze
+        haze5 += (haze5T - haze5) * kHaze
         for i in 0..<4 { palette[i] += (paletteT[i] - palette[i]) * kSlowC }
         let kHazeC = 1 - expf(-dt / (16 - 12 * drive))
         for i in 4..<8 { palette[i] += (paletteT[i] - palette[i]) * kHazeC }
@@ -74,6 +81,7 @@ final class Evolver {
         hazeT = SIMD4(5, 0.17, 0.42, 0.35)
         haze2T = SIMD4(0, 0, 0, seed)
         haze3T = SIMD4(0, 0.25, 0.5, 0.9)
+        haze4T = .zero; haze5T = .zero
         let p = Self.hazePalettes[index % Self.hazePalettes.count]
         for i in 0..<4 { paletteT[4 + i] = linear(p.colors[i]) }
         snapToTargets()
@@ -81,7 +89,7 @@ final class Evolver {
 
     func snapToTargets() {
         rothko = rothkoT; rothko2 = rothko2T
-        haze = hazeT; haze2 = haze2T; haze3 = haze3T
+        haze = hazeT; haze2 = haze2T; haze3 = haze3T; haze4 = haze4T; haze5 = haze5T
         palette = paletteT
     }
 
@@ -90,16 +98,6 @@ final class Evolver {
     private func chance(_ p: Float) -> Bool { Float.random(in: 0...1) < p }
 
     private func newHaze(centroid: Float, drive: Float) {
-        hazeT = SIMD4(.random(in: 3...9), .random(in: 0.12...0.24), .random(in: 0.3...0.62), .random(in: 0.15...0.6))
-        haze2T = SIMD4(chance(0.3 + 0.4 * drive) ? .random(in: 0.45...0.85) : 0,   // halftone screen
-                       chance(0.25 + 0.25 * drive) ? .random(in: 0.4...1.0) : 0,   // vertical dash streaks
-                       chance(0.3) ? .random(in: 0.5...1.0) : 0,       // scratch lines
-                       haze2T.w + .random(in: 0.8...2.0))              // composition seed
-        haze3T = SIMD4(chance(0.35) ? .random(in: 0.5...1.0) : 0,      // vertical gradient
-                       .random(in: 0...0.6),                           // accent glow
-                       .random(in: 0.3...1.0),                         // misregistration
-                       .random(in: 0.7...1.2))                         // paper grain
-
         // brighter music → brighter inks; driving music → the punchier, more saturated inks
         let weights = Self.hazePalettes.map {
             max(0.1, 1 - abs($0.brightness - centroid) * 1.4) * (1 + 2.5 * drive * $0.punch)
@@ -107,7 +105,44 @@ final class Evolver {
         var idx = weightedPick(weights)
         if idx == hazePaletteIndex { idx = (idx + 1) % Self.hazePalettes.count }
         hazePaletteIndex = idx
-        for i in 0..<4 { paletteT[4 + i] = linear(Self.hazePalettes[idx].colors[i]) }
+        let p = Self.hazePalettes[idx]
+        for i in 0..<4 { paletteT[4 + i] = linear(p.colors[i]) }
+
+        // composition: drifting blobs (sometimes smeared), liquid ridges, or a lattice of dots
+        var stretch: Float = 0, flow: Float = 0, cells: Float = 0
+        let mode = Float.random(in: 0...1)
+        if mode < 0.22 { flow = .random(in: 0.7...1) }
+        else if mode < 0.38 { cells = .random(in: 0.75...1) }
+        else if chance(0.45) { stretch = .random(in: 0.5...1) }
+        let contour: Float = chance(flow > 0 ? 0.35 : 0.12) ? .random(in: 0.5...1) : 0
+        haze4T = SIMD4(stretch, flow, cells, contour)
+
+        // print textures; some inks come with the screen they were printed with
+        let dots: Float = chance(0.06 + 0.7 * p.dots) ? .random(in: 0.6...1) : 0
+        let spray: Float = chance(0.12 + 0.7 * p.spray) ? .random(in: 0.5...1) : 0
+        haze5T = SIMD4(dots, spray, 0, .random(in: 0...1))
+
+        hazeT = SIMD4(.random(in: 3...9), .random(in: 0.12...0.24), .random(in: 0.3...0.62), .random(in: 0.15...0.6))
+        haze2T = SIMD4(chance((0.3 + 0.4 * drive) * (dots > 0 ? 0.3 : 1)) ? .random(in: 0.45...0.85) : 0,   // halftone screen
+                       chance(0.25 + 0.25 * drive) ? .random(in: 0.4...1.0) : 0,   // vertical dash streaks
+                       chance(0.3) ? .random(in: 0.5...1.0) : 0,       // scratch lines
+                       haze2T.w + .random(in: 0.8...2.0))              // composition seed
+        haze3T = SIMD4(chance(0.35) ? .random(in: 0.5...1.0) : 0,      // vertical gradient
+                       .random(in: 0...0.6),                           // accent glow
+                       .random(in: 0.3...1.0),                         // misregistration
+                       .random(in: 0.7...1.2))                         // paper grain
+    }
+
+    /// For `--gallery`: a specific recipe, so each new look can be checked by eye.
+    func prepareRecipe(palette index: Int, seed: Float, compose: SIMD4<Float>, print: SIMD4<Float>,
+                       halftone: Float = 0, blobs: Float = 6) {
+        hazeT = SIMD4(blobs, 0.16, 0.45, 0.35)
+        haze2T = SIMD4(halftone, 0, 0, seed)
+        haze3T = SIMD4(0, 0.3, 0.6, 1)
+        haze4T = compose; haze5T = print
+        let p = Self.hazePalettes[index % Self.hazePalettes.count]
+        for i in 0..<4 { paletteT[4 + i] = linear(p.colors[i]) }
+        snapToTargets()
     }
 
     private func newRothko(centroid: Float) {
@@ -150,6 +185,8 @@ final class Evolver {
         let brightness: Float
         let colors: [SIMD3<Float>]
         var punch: Float = 0.5
+        var dots: Float = 0     // how strongly this ink suggests a 2nd-ink dot screen
+        var spray: Float = 0    // … or an airbrush spray
     }
 
     /// Haze ink ramps: ground → halo → core, plus an accent. Drawn from the reference prints:
@@ -171,6 +208,44 @@ final class Evolver {
         .init(brightness: 0.7, colors: [[0.76, 0.42, 0.63], [0.82, 0.84, 0.48], [0.94, 0.72, 0.82], [0.88, 0.28, 0.16]], punch: 1.0),
         // mint paper with teal and a deep plum core
         .init(brightness: 0.85, colors: [[0.94, 0.96, 0.93], [0.50, 0.78, 0.74], [0.26, 0.22, 0.28], [0.72, 0.90, 0.86]], punch: 0.3),
+
+        // ---- from the second batch of references
+        // 8: electric blue airbrush with pale ribbons
+        .init(brightness: 0.45, colors: [[0.05, 0.45, 0.82], [0.30, 0.64, 0.92], [0.80, 0.89, 0.97], [0.12, 0.24, 0.44]], punch: 0.8, spray: 0.9),
+        // 9: steel blue printed over with orange dots
+        .init(brightness: 0.5, colors: [[0.30, 0.54, 0.72], [0.44, 0.62, 0.75], [0.72, 0.80, 0.86], [0.92, 0.60, 0.42]], punch: 0.7, dots: 0.9),
+        // 10: charcoal with ice-blue blooms
+        .init(brightness: 0.3, colors: [[0.17, 0.16, 0.18], [0.24, 0.60, 0.74], [0.86, 0.92, 0.95], [0.42, 0.76, 0.82]], punch: 0.9),
+        // 11: slate with a red-orange screen and a pale moon
+        .init(brightness: 0.4, colors: [[0.31, 0.33, 0.46], [0.52, 0.46, 0.53], [0.82, 0.80, 0.82], [0.84, 0.38, 0.28]], punch: 0.6, dots: 0.85),
+        // 12: periwinkle with ochre dots
+        .init(brightness: 0.6, colors: [[0.58, 0.62, 0.82], [0.44, 0.46, 0.70], [0.32, 0.32, 0.58], [0.68, 0.56, 0.30]], punch: 0.4, dots: 0.8, spray: 0.4),
+        // 13: olive-grey haze with a lavender light
+        .init(brightness: 0.55, colors: [[0.64, 0.66, 0.63], [0.54, 0.60, 0.34], [0.40, 0.44, 0.38], [0.62, 0.64, 0.78]], punch: 0.2),
+        // 14: blush and tangerine around a teal core
+        .init(brightness: 0.65, colors: [[0.88, 0.66, 0.68], [0.90, 0.62, 0.44], [0.08, 0.46, 0.62], [0.56, 0.52, 0.72]], punch: 0.8),
+        // 15: night navy with gold sparks
+        .init(brightness: 0.2, colors: [[0.15, 0.20, 0.28], [0.12, 0.40, 0.48], [0.34, 0.64, 0.70], [0.92, 0.62, 0.36]], punch: 0.5),
+        // 16: pond green with white light
+        .init(brightness: 0.5, colors: [[0.30, 0.52, 0.44], [0.50, 0.74, 0.66], [0.84, 0.93, 0.89], [0.20, 0.27, 0.23]], punch: 0.5, spray: 0.3),
+        // 17: lilac and mint with dusty rose
+        .init(brightness: 0.85, colors: [[0.90, 0.88, 0.94], [0.66, 0.82, 0.86], [0.78, 0.55, 0.56], [0.42, 0.58, 0.74]], punch: 0.2),
+        // 18: magenta, pale yellow and red
+        .init(brightness: 0.6, colors: [[0.72, 0.40, 0.52], [0.88, 0.82, 0.54], [0.82, 0.26, 0.30], [0.90, 0.54, 0.68]], punch: 0.9),
+        // 19: tangerine and cobalt on blush
+        .init(brightness: 0.75, colors: [[0.92, 0.83, 0.80], [0.94, 0.58, 0.36], [0.22, 0.30, 0.62], [0.62, 0.45, 0.52]], punch: 0.9),
+        // 20: tan paper, rust rim, white bloom
+        .init(brightness: 0.7, colors: [[0.82, 0.72, 0.54], [0.62, 0.36, 0.22], [0.92, 0.92, 0.95], [0.42, 0.32, 0.28]], punch: 0.4),
+        // 21: cream with deep green-black cores and a blue
+        .init(brightness: 0.7, colors: [[0.87, 0.85, 0.73], [0.38, 0.50, 0.47], [0.15, 0.18, 0.18], [0.30, 0.42, 0.82]], punch: 0.7),
+        // 22: rose red with a grey core
+        .init(brightness: 0.6, colors: [[0.84, 0.44, 0.50], [0.88, 0.66, 0.70], [0.46, 0.42, 0.47], [0.93, 0.84, 0.82]], punch: 0.6),
+        // 23: periwinkle, navy and sage, sprayed
+        .init(brightness: 0.45, colors: [[0.62, 0.62, 0.84], [0.30, 0.32, 0.43], [0.58, 0.70, 0.54], [0.82, 0.62, 0.64]], punch: 0.3, spray: 0.9),
+        // 24: charcoal and cream with chartreuse and an orange flare
+        .init(brightness: 0.45, colors: [[0.30, 0.30, 0.26], [0.78, 0.82, 0.74], [0.78, 0.76, 0.36], [0.90, 0.46, 0.18]], punch: 0.8, spray: 0.6),
+        // 25: umber with dusty rose and a red fleck
+        .init(brightness: 0.35, colors: [[0.38, 0.30, 0.25], [0.62, 0.52, 0.48], [0.86, 0.80, 0.76], [0.80, 0.36, 0.34]], punch: 0.3),
     ]
 
     static let rothkoPalettes: [Palette] = [

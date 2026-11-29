@@ -26,6 +26,8 @@ struct Uniforms {
     float4 hazeDyn;    // drive (0 ambient … 1 driving), haze clock, kick jitter seed, -
     float4 pal0, pal1, pal2, pal3;   // Rothko: ground, top, middle, bottom
     float4 hz0, hz1, hz2, hz3;       // Haze ink ramp: ground, halo, core, accent
+    float4 haze4;      // composition: stretch (smears), flow (liquid ridges), cells (dot lattice), contour lines
+    float4 haze5;      // print: ink dots (2nd-ink screen), spray (airbrush stipple), -, dot size
 };
 
 struct VOut {
@@ -175,6 +177,7 @@ float hazeField(float2 p, constant Uniforms& U, float t, float aspect) {
     float bass = U.bandsA.x, beat = U.bandsB.w;
     float D = U.hazeDyn.x;
     float count = U.haze.x + 5.0 * D;                          // driving prints get busier
+    float stretch = U.haze4.x;
     float F = 0.0;
     for (int i = 0; i < 15; i++) {
         float wgt = clamp(count - float(i), 0.0, 1.0);        // fractional count → no pops
@@ -187,6 +190,11 @@ float hazeField(float2 p, constant Uniforms& U, float t, float aspect) {
         float r = mix(U.haze.y, U.haze.z, h.z) * mix(1.0, 0.5, D)
                 * (1.0 + 0.18 * bass * (0.5 + h.x) + 0.3 * beat * D * h.y);   // blobs punch on kicks
         float2 d = p - c;
+        if (stretch > 0.01) {
+            // smeared, out-of-focus streaks instead of round blobs
+            d = rot(6.2831 * h.x + seed * 0.4 * (h.y - 0.5) + t * 0.06 * (h.z - 0.5)) * d;
+            d *= float2(1.0 / (1.0 + 2.6 * stretch * (0.4 + 0.6 * h.y)), 1.0 + 0.45 * stretch);
+        }
         F += wgt * (0.55 + 0.6 * h.y) * exp(-dot(d, d) / (r * r));
     }
     return F;
@@ -207,6 +215,40 @@ float3 hazeScene(float2 uv, constant Uniforms& U) {
 
     float F = hazeField(q, U, t, aspect);
     F += (fbm(q * 2.2 + t * 0.05 + seed, 4) - 0.5) * 0.3;
+    float bass = U.bandsA.x, beat = U.bandsB.w;
+
+    // liquid: ridges of a twice-warped noise, like ink swirling in water
+    float flow = U.haze4.y;
+    if (flow > 0.01) {
+        // marbled bands: a sine of twice-warped coordinates gives smooth ribbons, not blocky ridges
+        float n1 = fbm(q * 0.8 + float2(seed * 1.7, t * 0.06), 3);
+        float n2 = fbm(q * 1.3 + n1 * 1.4 + float2(-t * 0.045, seed), 3);
+        float band = sin(11.0 * n2 + 1.6 * q.x + 0.8 * q.y + seed);
+        float ridge = pow(0.5 + 0.5 * band, 2.2);
+        float Ff = 0.15 + 1.0 * ridge * (0.8 + 0.4 * n1) + 0.12 * bass;
+        F = mix(F, Ff, flow);
+    }
+
+    // cells: a loose lattice of ringed dots, each breathing on its own
+    float cells = U.haze4.z;
+    if (cells > 0.01) {
+        float sc = 3.0 + 0.8 * sin(seed * 0.9);
+        float2 g = q * sc + float2(seed * 0.7, t * 0.04);
+        float2 gi = floor(g), gf = fract(g);
+        float Fc = 0.0;
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                float2 o = float2(i, j);
+                float3 hh = hash32(gi + o + 11.3);
+                float2 cp = o + 0.5 + 0.3 * sin(6.2831 * hh.xy + t * 0.3 * (0.5 + hh.z));
+                float r = (0.17 + 0.13 * hh.z) * (0.55 + 0.9 * vnoise((gi + o) * 0.3 + seed))
+                        * (1.0 + 0.2 * bass + 0.25 * beat * D * hh.y);
+                float2 d = gf - cp;
+                Fc += (0.75 + 0.5 * hh.y) * exp(-dot(d, d) / (r * r));
+            }
+        }
+        F = mix(F, Fc + 0.12, cells);
+    }
 
     float3 c0 = U.hz0.rgb, c1 = U.hz1.rgb, c2 = U.hz2.rgb, c3 = U.hz3.rgb;
     float3 col = mix(c0, c1, smoothstep(mix(0.12, 0.30, D), mix(0.55, 0.42, D), F));
@@ -220,6 +262,15 @@ float3 hazeScene(float2 uv, constant Uniforms& U) {
     float2 ac = float2(sin(t * 0.13 + seed) * 0.5 * aspect, cos(t * 0.11 + seed * 1.3) * 0.4);
     float A = exp(-dot(q - ac, q - ac) / 0.06);
     col = mix(col, c3, A * U.haze3.y);
+
+    // contour lines traced around the ink, like a fine engraving
+    float contour = U.haze4.w;
+    if (contour > 0.01) {
+        float v = F * 5.0;
+        float dist = abs(fract(v + 0.5) - 0.5);
+        float line = 1.0 - smoothstep(0.5, 1.6, dist / max(fwidth(v), 1e-4));
+        col = mix(col, max(c1, c3) * 1.2 + 0.03, line * 0.38 * contour);
+    }
 
     // ink density varies a little across the sheet
     col *= 0.93 + 0.12 * fbm(p * 3.0 + seed * 2.0, 3) + 0.06 * level;
@@ -313,6 +364,16 @@ fragment float4 postFragment(VOut in [[stage_in]],
         float dotm = 1.0 - smoothstep(rad - 0.12, rad + 0.12, length(gc));
         float3 ht = mix(h * 1.18 + 0.02, h * 0.62, dotm);
         h = mix(h, ht, U.haze2.x);
+        if (U.haze5.x > 0.01) {
+            // a coarse dot screen printed in a second ink (the accent), sized by the image
+            float cell2 = max(5.0, (10.0 + 8.0 * U.haze5.w) * pxScale);
+            float2 ig = fract(rot(0.785) * px / cell2) - 0.5;
+            float lumI = dot(h, float3(0.3, 0.59, 0.11));
+            float dens = saturate(0.35 + 0.8 * (vnoise(px / (300.0 * pxScale) + seed) - 0.5) + 0.6 * (0.45 - lumI));
+            float radI = 0.52 * sqrt(dens) * (1.0 + 0.25 * U.bandsA.x * hD);
+            float dotI = 1.0 - smoothstep(radI - 0.07, radI + 0.07, length(ig));
+            h = mix(h, U.hz3.rgb * (0.92 + 0.16 * hash12(floor(px) + 5.3)), dotI * 0.85 * U.haze5.x);
+        }
         float streaks = U.haze2.y + 0.9 * beat * hD;          // kicks smear the print like a scanner glitch
         if (streaks > 0.01) {
         // vertical dash streaks
@@ -327,6 +388,15 @@ fragment float4 postFragment(VOut in [[stage_in]],
         float line = exp(-pow(l1 * outH / (1.1 * pxScale + 0.4), 2.0)) * smoothstep(0.1, 0.6, vnoise(float2(sp.y * 6.0, seed)))
                    + exp(-pow(l2 * outH / (0.9 * pxScale + 0.4), 2.0)) * smoothstep(0.3, 0.8, vnoise(float2(sp.y * 5.0, seed + 3.0)));
         h = mix(h, h * 1.25 + 0.035, saturate(line) * 0.55 * U.haze2.z);
+        }
+        if (U.haze5.y > 0.01) {
+            // airbrush spray: clumpy speckle, dark flecks gather in the shadows, light in the highlights
+            float2 sg = floor(px / max(1.0, 1.4 * pxScale));
+            float clump = 0.6 + 0.8 * vnoise(px / (3.5 * pxScale) + 9.1);
+            float lumS = sqrt(saturate(dot(h, float3(0.3, 0.59, 0.11))));
+            float dark = step(hash12(sg + 31.7), (0.10 + 0.5 * (1.0 - lumS)) * clump);
+            float lite = step(hash12(sg + 57.1), (0.08 + 0.35 * lumS) * clump);
+            h *= 1.0 + U.haze5.y * (0.30 * lite - 0.38 * dark);
         }
         // paper: fibres, static tooth, dust
         float2 fp = rot(0.5) * px * float2(0.05, 0.35) / pxScale + seed;

@@ -26,6 +26,8 @@ struct Uniforms {
     var hz1 = SIMD4<Float>(repeating: 0)
     var hz2 = SIMD4<Float>(repeating: 0)
     var hz3 = SIMD4<Float>(repeating: 0)
+    var haze4 = SIMD4<Float>(repeating: 0)      // stretch, flow, cells, contour
+    var haze5 = SIMD4<Float>(repeating: 0)      // ink dots, spray, -, dot size
 }
 
 enum Style: Int, CaseIterable {
@@ -206,6 +208,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         let p = evolver.palette
         u.pal0 = SIMD4(p[0], 1); u.pal1 = SIMD4(p[1], 1); u.pal2 = SIMD4(p[2], 1); u.pal3 = SIMD4(p[3], 1)
         u.hz0 = SIMD4(p[4], 1); u.hz1 = SIMD4(p[5], 1); u.hz2 = SIMD4(p[6], 1); u.hz3 = SIMD4(p[7], 1)
+        u.haze4 = evolver.haze4
+        u.haze5 = evolver.haze5
         uniforms = u
     }
 

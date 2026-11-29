@@ -6,7 +6,7 @@ response. No virtual audio driver needed.
 
 | Style | For | What it does |
 |---|---|---|
-| **Haze** (default) | everything | Soft, out-of-focus ink blobs drift across a printed sheet. Each blob's density runs through a 4-color ink ramp (ground → halo → core), so blobs get ringed halos. Paper grain and fibers, dust, halftone screens, dash streaks, scratch lines and plate misregistration fade in and out as each "print" evolves. **It follows the music's vibe:** ambient stays soft, slow and calm, while driving tracks get more, smaller, crisper blobs that punch on kicks, punchier inks, plates that jump out of register and scanner-glitch streaks on each kick, and a new print every 32 kicks. |
+| **Haze** (default) | everything | Soft, out-of-focus ink blobs drift across a printed sheet. Each blob's density runs through a 4-color ink ramp (ground → halo → core), so blobs get ringed halos. Each new "print" picks one of 26 ink palettes and a layout: drifting blobs, smeared streaks, marbled liquid ribbons, or a loose lattice of ringed dots, sometimes traced with fine contour lines. Paper grain and fibers, dust, halftone screens, dots printed in a second ink, airbrush spray, dash streaks, scratch lines and plate misregistration fade in and out as each print evolves. **It follows the music's vibe:** ambient stays soft, slow and calm, while driving tracks get more, smaller, crisper blobs that punch on kicks, punchier inks, plates that jump out of register and scanner-glitch streaks on each kick, and a new print every 32 kicks. |
 | **Rothko** | manual pick | Soft-edged stacked color fields that breathe with the bass, fray with the mids and glow from within. The composition re-divides and the palette drifts over minutes. |
 
 ## Run it
@@ -84,6 +84,11 @@ build/Resonance.app/Contents/MacOS/Resonance --snapshot snapshots
 Renders stills of each style to PNG.
 
 ```bash
+build/Resonance.app/Contents/MacOS/Resonance --gallery gallery
+```
+Renders one still per Haze recipe (palette, layout and print texture). Add `big` for full-size images or `drive` for the driving look.
+
+```bash
 build/Resonance.app/Contents/MacOS/Resonance --bench
 ```
 Measures GPU milliseconds per frame at full-screen Retina size for each quality level.
@@ -95,6 +100,6 @@ Logs live analyzer values once per second.
 
 ## Ideas for next steps
 
-- More Haze variety: new ink palettes, print textures and compositions from more reference images.
+- More Haze variety from more reference images. Palettes and recipes live in `Evolver.swift` (`hazePalettes`, `newHaze`).
 - Use the beat phase in the shaders for tighter on-beat motion.
 - A menu-bar mode, or a "desktop wallpaper" window that sits behind other windows.
